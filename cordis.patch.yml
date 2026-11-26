@@ -1,0 +1,5 @@
+# Installs dsh-companion-suite enabled by default.
+# Override by id `dsh-companion-suite` in your profile's cordis.patch.yml to customize names or paths.
+- insert:
+    - id: dsh-companion-suite
+      name: dsh-companion-suite

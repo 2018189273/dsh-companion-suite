@@ -1,0 +1,8 @@
+{
+  "enabled": true,
+  "maxFocusBytes": 1800,
+  "refreshAfterBytes": 12000,
+  "maxSnapshotsPerTurn": 2,
+  "maxSnapshotBytesPerTurn": 3600,
+  "maxCards": 2
+}

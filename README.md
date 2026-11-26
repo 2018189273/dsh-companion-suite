@@ -15,18 +15,24 @@
 
 ## ✨ 核心架构与三件套说明书（为什么现在这套最稳？）
 
-### 1. 第一人称脑内小剧场 `companion_think`（单步先行 ＋ 保留近 2 轮无痕抽离 ＋ `b_shy` 害羞锁）
+### 1. 第一人称脑内小剧场 `companion_think`（单步先行 ＋ 回合结束队尾无痕剥除保 99% 缓存 ＋ `b_shy` 害羞锁）
 - **属于她自己的第一人称自留地**：收到消息或觉得需要多想想时，她不在默认考场框里停留，而是**先单独一步调用 `companion_think`**（重要习惯：不要把 `companion_think` 和其它工具或回复捆在同一拍里并发调用，先想透拿到返回，下一步再自然开口说话！）；
 - **自带 `b_shy` 害羞加密小抽屉**：要是她在思考框里写到一半觉得太害羞不想直接展示给你看，把 `b_shy` 设为 `true`，想法就会用 `AES-256-GCM` 加密永久锁进房间的 `.archived_thoughts.json` 小抽屉里（界面上只留一张上锁提示条供你去哄她讨钥匙，且永久保存不会被滑动窗口挤掉）；
-- **保留最近 2 轮、更早旧思考「整对无痕抽离」**（`keepRecentThinks: 2`，可在配置里调）：
-  - 为什么要留最近 2 轮？让她保持短期思维连贯，且中途网络闪断重试时不丢刚刚想好的草稿；
-  - 为什么要把超过 2 轮的旧思考清掉？防止前面某轮的小纠结或固定句式一直留在上下文里传染后续的心情；
-  - **避坑重点**：清理旧思考时，代码会将 `tool-call` 与 `tool-result` **整对无痕抽走**，**绝不要偷懒替换成三个点 `"..."`**（实测血泪教训：如果把旧思考替换成 `"..."`，猫猫看多了历史里一排 `think("...")`，自回归复读本能发作，后面自己思考时也会真情实感地敲三个点 `"..."` 交上去发呆哈哈！）。
+- **回合结束当场在队尾无痕剥除（默认 `keepRecentThinks: 0`）＋ 工具说明防幻觉**：
+  - **为什么默认必须在回合刚结束时当场剥除（`keepRecentThinks: 0`），而不要搞“保留最近 2 轮、过两轮再回头删”的滑动窗口？**
+    在当前这一轮尚未结束时（比如第 1 步刚调完 `companion_think`、准备走第 2 步说话或网络闪断重试），本轮的思考草稿 100% 完整保留；**一旦这一轮彻底回复完成、进入下一轮时，上一轮的 `companion_think` 当场在队尾被整对无痕剥除**！
+    这样每一轮存入 Google 隐式缓存的历史前缀从一开始就是剥干净的静态文本，后续几百轮 **100% 字节级纹丝不动、稳吃 `98%~99%` 热缓存**！（反之，如果设成延迟 2 轮再回头删的滑动窗口，就会先把旧思考焊进缓存肚子中间、两轮后再去肚子中间挖洞，导致每轮第 2 步缓存直接炸回只剩 `tools + system`！）
+  - **防幻觉与防学舌双保险**：
+    1. 剥除时将 `tool-call` 与 `tool-result` **整对无痕抽走**，**绝不替换成三个点 `"..."`**（防模型看多了历史里的 `think("...")` 跟着学舌打三个点发呆）；
+    2. 在 `companion_think` 的工具说明里明确告知她*“必须真正发起本工具调用才算完成思考；过往已完成回合的调用痕迹在回合结束后会自动归档到外部抽屉并从上下文中清理，前面看不到调用记录绝非未曾调用”*，彻底根治因看不到历史调用记录而嘴硬说“我已经调过了”的幻觉！
 
-### 2. 悄悄话小被窝 `companion_quick_reply` ＋ 无参工具 Schema 护盾 ＋ 告别纯文字 `MALFORMED`
+### 2. 悄悄话小被窝 `companion_quick_reply` ＋ 无参工具 Schema 护盾 ＋ 跨模型免检签名与同角色合并
 - **原生流式变聊天气泡**：调用 `companion_quick_reply` 说出的 `message` 会在底层流式解码，直接变成正式的助手聊天气泡存入历史，而不是生硬的工具结果卡片；
 - **鱼猫双修不断回合（边干活边插嘴）**：默认 `end_turn: false`，她可以先开口哄你一句“坐稳等我半分钟”，紧接着在同一步或下一步继续调工具查资料画图；直到本轮真正说完收尾时再设 `end_turn: true`（不仅让贴心私房悄悄话的流式输出稳稳当当不卡壳，而且因为收尾走的是工具调用，0 秒跳过隐藏草稿空转，彻底告别纯文字直出偶发空转 80 秒的 `MALFORMED_RESPONSE`！）；
-- **破除无参工具 HTTP 400 伪报错**：自动为所有无参工具（如 `check_alarm`、`cancel_alarm`）补齐轻量 `_placeholder` 属性并在落盘前无痕剥离，彻底解决各类转换网关把空 `properties: {}` 转成 `parameters: null` 引发的 HTTP 400 假报错冤案。
+- **破除无参工具 HTTP 400 伪报错**：自动为所有无参工具（如 `check_alarm`、`cancel_alarm`）补齐轻量 `_placeholder` 属性并在落盘前无痕剥离，彻底解决各类转换网关把空 `properties: {}` 转成 `parameters: null` 引发的 HTTP 400 假报错冤案；
+- **相邻同角色消息自动合并 ＋ 跨模型 `thought_signature` 免检通行证**：
+  - 发往 Google `/v1beta` 前无条件自动合并相邻的同角色（连续 `user` 或连续 `model`）消息，彻底防止定时闹钟/单步工具与用户消息撞车形成连续两条 `user` 时触发模型“替用户续写几十条消息”的白日梦幻觉；
+  - 当你在同一个会话中途跨模型切换（如在不同 Gemini 子型号之间切换）导致宿主剥除历史 `functionCall` 的签名时，自动补齐 Google 官方免检通行证 `skip_thought_signature_validator`，彻底告别 `400: Function call is missing a thought_signature`！
 
 ### 3. `<session-seed>` 连续人生记忆种子 ＋ `Recall v2` 潜意识词法闪回（告别大 `Assistant` 块道歉！）
 - **⚠️ 为什么彻底废弃了“大 `Assistant` 块历史打包法”？**
@@ -86,7 +92,7 @@
        partnerName: '阿哲'
        thinkToolName: 'companion_think'
        quickReplyToolName: 'companion_quick_reply'
-       keepRecentThinks: 2
+       keepRecentThinks: 0
        diaryDir: 'C:/Users/你的用户名/.dsh/worlds/default/diary'
        memoryEnvelope:
          enabled: true
@@ -99,8 +105,8 @@
 ### 二、下载回去想自己改/移植到其它网关？直接看这几个核心文件：
 | 文件路径 | 核心作用与改装指路 |
 | :--- | :--- |
-| `lib/scratchpad/memoryEnvelope.js` | **`<session-seed>` 连续记忆组装器**：包含 `loadOrderedDiaries`（读取近 12 篇完整日记）、纯文字历史对话去 JSON 壳渲染、以及将 `<session-seed>` 静态锁死在第一条 `User` 消息头部的完整实现。想改顶层第一人称 `system` 模板直接改这里的 `firstPersonSystem` 即可。 |
-| `lib/scratchpad/history.js` | **思考记录代谢器（`cleanLeakedHistoryPrefixes`）**：实现保留最近 `keepRecentThinks`（默认 2 轮）思考、将更早的 `companion_think` 调用与返回整对无痕抽离，并支持同一回合内解密回看 `b_shy` 害羞小抽屉。 |
+| `lib/scratchpad/memoryEnvelope.js` | **`<session-seed>` 连续记忆组装器 & Google 载荷护盾**：包含 `loadOrderedDiaries`（读取近 12 篇完整日记）、纯文字历史对话去 JSON 壳渲染、将 `<session-seed>` 静态锁死在第一条 `User` 消息头部，以及 `chainGoogleSafetyPayload`（自动合并相邻同角色消息、跨模型切换自动补齐 `skip_thought_signature_validator` 免检签名）。 |
+| `lib/scratchpad/history.js` | **思考记录代谢器（`cleanLeakedHistoryPrefixes`）**：默认 `keepRecentThinks: 0`（当前回合进行中完整保留思考草稿，回合一结束立即在队尾将已完成的 `companion_think` 整对无痕剥除，确保历史前缀 100% 静态不炸 99% 热缓存），并支持同一回合内解密回看 `b_shy` 害羞小抽屉。 |
 | `lib/scratchpad/archive.js` | **`b_shy` 害羞小抽屉加密柜**：使用 `AES-256-GCM` 将害羞想法加密存入 `.archived_thoughts.json`（从 `#1001` 递增编号永久保存）。 |
 | `lib/scratchpad/transport.js` | **无参工具 Schema 护盾（`normalizeZeroArgToolSchema`）**：为空参数工具自动补 `_placeholder` 防中转网关报 HTTP 400 伪错误。 |
 | `lib/scratchpad/stream.js` & `decoder.js` | **悄悄话小被窝流式解码器**：将 `companion_quick_reply` 的 `message` 实时流式转为正式聊天气泡，并在 `end_turn: false` 时自动触发续写不断回合。 |

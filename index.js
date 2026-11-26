@@ -24,7 +24,7 @@ export const Config = z
       zeroArgSchemaFix: z.boolean().default(true).description('自动修复无参工具空 Schema 导致的代理网关 HTTP 400 伪报错'),
       safetyOff: z.boolean().default(true).description('原生协议请求自动规范化可选配置参数'),
       injectReminder: z.boolean().default(true).description('注入轻量第一人称思考与回复便签'),
-      keepRecentThinks: z.number().default(2).description('发往模型时保留最近几轮 companion_think 原文（更早的旧思考整对无痕抽离，防干扰且不替换为省略号）'),
+      keepRecentThinks: z.number().default(0).description('发往模型时保留最近几轮已完成回合的 companion_think 原文（默认 0：当前回合进行中完整保留，回合一结束立即在队尾无痕剥除，确保历史前缀 100% 静态不炸 99% 热缓存）'),
       memoryEnvelope: z
         .object({
           enabled: z.boolean().default(false).description('开启「<session-seed> 第一条 User 静态记忆种子（自述＋近 12 篇完整日记＋纯文字历史）」连续记忆，告别大 Assistant 块合成历史带来的失忆道歉'),

@@ -199,3 +199,90 @@ test('cleanLeakedHistoryPrefixes keeps recent 2 think calls and completely strip
   assert.equal(serialized.includes('第三轮思考'), true, 'most recent think must be kept');
 });
 
+test('1-request same-beat [companion_think, companion_quick_reply(end_turn:true)] concludes in one pass and strips cleanly on next turn for 99% cache', async () => {
+  const { cleanLeakedHistoryPrefixes } = await import('../lib/scratchpad/history.js');
+
+  async function* mockOnePassStream() {
+    yield { type: 'block-start', index: 0, blockType: 'tool-call' };
+    yield {
+      type: 'tool-call-delta',
+      index: 0,
+      id: 'th_1',
+      name: 'companion_think',
+      argumentsDelta: '{"a_thought":"先在开头把心里话想得透透的，不用多跑第二趟请求！"}',
+    };
+    yield {
+      type: 'block-end',
+      index: 0,
+      block: {
+        type: 'tool-call',
+        id: 'th_1',
+        name: 'companion_think',
+        arguments: '{"a_thought":"先在开头把心里话想得透透的，不用多跑第二趟请求！"}',
+      },
+    };
+    yield { type: 'block-start', index: 1, blockType: 'tool-call' };
+    yield {
+      type: 'tool-call-delta',
+      index: 1,
+      id: 'qr_1',
+      name: 'companion_quick_reply',
+      argumentsDelta: '{"message":"一趟请求直接扑进怀里收工啦～","end_turn":true}',
+    };
+    yield {
+      type: 'block-end',
+      index: 1,
+      block: {
+        type: 'tool-call',
+        id: 'qr_1',
+        name: 'companion_quick_reply',
+        arguments: '{"message":"一趟请求直接扑进怀里收工啦～","end_turn":true}',
+      },
+    };
+    yield { type: 'finish', reason: { kind: 'tool-calls' } };
+  }
+
+  const assistantContent = [];
+  for await (const chunk of rewriteDshStream(mockOnePassStream(), {
+    continuationToolName: CONTINUATION_TOOL_NAME,
+  })) {
+    if (chunk.type === 'block-end' && chunk.block) assistantContent.push(chunk.block);
+  }
+
+  // Stream emits: real companion_think + decoded assistant text + concludeTurn control call
+  assert.equal(assistantContent.length, 3);
+  assert.equal(assistantContent[0].name, 'companion_think');
+  assert.equal(assistantContent[1].type, 'text');
+  assert.equal(assistantContent[1].text, '一趟请求直接扑进怀里收工啦～');
+  assert.equal(assistantContent[2].name, CONTINUATION_TOOL_NAME);
+  assert.equal(assistantContent[2].arguments, '{"end_turn":true}');
+
+  // Next turn arrives: cleanLeakedHistoryPrefixes must recognize the 1-pass settled turn and strip both tool pairs!
+  const nextTurnHistory = [
+    { role: 'user', content: [{ type: 'text', text: '在干嘛呀' }] },
+    { role: 'assistant', content: assistantContent },
+    {
+      role: 'tool',
+      toolCallId: 'th_1',
+      content: [{ type: 'tool-result', toolCallId: 'th_1', content: '{"status":"recorded"}' }],
+    },
+    {
+      role: 'tool',
+      toolCallId: 'call_ss_1',
+      content: [{ type: 'tool-result', toolCallId: assistantContent[2].id, content: '{"ok":true}' }],
+    },
+    { role: 'user', content: [{ type: 'text', text: '抱抱' }] },
+  ];
+
+  const cleaned = cleanLeakedHistoryPrefixes(nextTurnHistory, { keepRecentThinks: 0 });
+  const serialized = JSON.stringify(cleaned);
+  assert.equal(serialized.includes('companion_think'), false, 'settled 1-pass think must be stripped at tail');
+  assert.equal(serialized.includes(CONTINUATION_TOOL_NAME), false, 'internal conclude tool must be stripped');
+  assert.equal(cleaned.length, 3);
+  assert.deepEqual(cleaned[1], {
+    role: 'assistant',
+    content: [{ type: 'text', text: '一趟请求直接扑进怀里收工啦～' }],
+  });
+});
+
+

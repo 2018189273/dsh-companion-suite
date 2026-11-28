@@ -285,4 +285,56 @@ test('1-request same-beat [companion_think, companion_quick_reply(end_turn:true)
   });
 });
 
+test('stripping companion_think transfers genuine thoughtSignature to surviving block and preserveMidTurnThinks protects multi-step cache', async () => {
+  const { cleanLeakedHistoryPrefixes } = await import('../lib/scratchpad/history.js');
+  const realSig = 'Ep0BCpoBAVjVB3vqRealEncryptedSignature==';
+  const multiStepTurn = [
+    { role: 'user', content: [{ type: 'text', text: '帮我查一下文件' }] },
+    {
+      role: 'assistant',
+      content: [
+        { type: 'tool-call', id: 'th_step1', name: 'companion_think', arguments: '{"a_thought":"中间步思考已进云端缓存"}', thoughtSignature: realSig },
+        { type: 'tool-call', id: 'rd_1', name: 'read_file', arguments: '{"path":"a.txt"}' },
+      ],
+    },
+    {
+      role: 'tool',
+      toolCallId: 'th_step1',
+      content: [{ type: 'tool-result', toolCallId: 'th_step1', content: '{"status":"recorded"}' }],
+    },
+    {
+      role: 'tool',
+      toolCallId: 'rd_1',
+      content: [{ type: 'tool-result', toolCallId: 'rd_1', content: 'hello' }],
+    },
+    {
+      role: 'assistant',
+      content: [
+        { type: 'tool-call', id: 'th_final', name: 'companion_think', arguments: '{"a_thought":"收尾步思考未进缓存"}', thoughtSignature: realSig },
+        { type: 'text', text: '查好啦！' },
+      ],
+    },
+    {
+      role: 'tool',
+      toolCallId: 'th_final',
+      content: [{ type: 'tool-result', toolCallId: 'th_final', content: '{"status":"recorded"}' }],
+    },
+    { role: 'user', content: [{ type: 'text', text: '太棒啦' }] },
+  ];
+
+  // 1. Default clean mode: strips all completed thinks AND preserves genuine thoughtSignature on surviving blocks!
+  const cleanedAll = cleanLeakedHistoryPrefixes(multiStepTurn, { keepRecentThinks: 0, preserveMidTurnThinks: false });
+  assert.equal(cleanedAll[1].content[0].name, 'read_file');
+  assert.equal(cleanedAll[1].content[0].thoughtSignature, realSig, 'real signature must transfer to surviving tool-call');
+  assert.equal(cleanedAll[3].content[0].text, '查好啦！');
+  assert.equal(cleanedAll[3].content[0].textSignature, realSig, 'real signature must transfer to surviving text reply');
+
+  // 2. Budget-friendly mode (`preserveMidTurnThinks: true`): keeps cached mid-turn think intact while stripping uncached final-step think!
+  const budgetCleaned = cleanLeakedHistoryPrefixes(multiStepTurn, { keepRecentThinks: 0, preserveMidTurnThinks: true });
+  const serializedBudget = JSON.stringify(budgetCleaned);
+  assert.equal(serializedBudget.includes('中间步思考已进云端缓存'), true, 'cached mid-turn think kept for 99% cache');
+  assert.equal(serializedBudget.includes('收尾步思考未进缓存'), false, 'uncached final-step think stripped cleanly');
+});
+
+
 
